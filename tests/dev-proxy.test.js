@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import config from '../vite.config.js';
+import { testDatabase } from './database-helper.js';
 import { createApp } from '../server/app.js';
 
 test('Vite accepts local browser POSTs while rejecting cross-origin POSTs', async () => {
-  const { app, db } = createApp({
-    databasePath: ':memory:',
+  const testDB = await testDatabase();
+  const { app } = await createApp({
+    database: testDB.db,
     password: 'dev-proxy-test-password',
     production: false,
   });
@@ -54,6 +56,6 @@ test('Vite accepts local browser POSTs while rejecting cross-origin POSTs', asyn
   } finally {
     await vite?.close();
     await new Promise(resolve => backend.close(resolve));
-    db.close();
+    await testDB.cleanup();
   }
 });

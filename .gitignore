@@ -433,3 +433,4 @@ data/
 !.env.example
 playwright-report/
 test-results/
+.vercel/

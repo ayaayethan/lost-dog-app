@@ -32,6 +32,37 @@ test('three unique timed photos, hidden descriptions, and admin results', async 
   await expect(page.locator('.response-row')).toHaveCount(3);
   await page.getByLabel('Photo', { exact: true }).selectOption(decodeURIComponent([...photos][0].split('/').pop()));
   await expect(page.locator('.response-row')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear all responses', exact: true }).click();
+  const clearModal = page.getByRole('dialog', { name: 'Clear all responses?' });
+  await expect(clearModal).toBeVisible();
+  await expect(clearModal).toContainText('all dogs');
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(clearModal).not.toBeVisible();
+  await expect(page.locator('.response-row')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear all responses', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(clearModal).not.toBeVisible();
+  await page.route('**/api/admin/responses/clear', route => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Test connection failure. Please retry.' }),
+  }));
+  await page.getByRole('button', { name: 'Clear all responses', exact: true }).click();
+  await page.getByRole('button', { name: 'Yes, clear all responses' }).click();
+  await expect(clearModal).toBeVisible();
+  await expect(clearModal.getByRole('alert')).toContainText('Test connection failure');
+  await expect(page.locator('.response-row')).toHaveCount(1);
+  await page.unroute('**/api/admin/responses/clear');
+  await page.getByRole('button', { name: 'Yes, clear all responses' }).click();
+  await expect(clearModal).not.toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Cleared 3 responses across all dogs.');
+  await expect(page.getByRole('heading', { name: 'No descriptions yet' })).toBeVisible();
+  const results = await (await page.request.get('/api/admin/results')).json();
+  expect(results.totals).toEqual({ responses: 0, participants: 0, completed: 0 });
+  expect(results.summary).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'A fresh set of eyes starts here' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear all responses', exact: true })).toBeDisabled();
+
 });
 test('mobile layout fits the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

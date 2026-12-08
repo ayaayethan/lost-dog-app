@@ -1,3 +1,4 @@
+# Optional alternative to Vercel. Supply a hosted PostgreSQL URL, such as Neon.
 services:
   - type: web
     name: good-look-study
@@ -11,11 +12,7 @@ services:
         value: 22.22.0
       - key: NODE_ENV
         value: production
-      - key: DATABASE_PATH
-        value: /var/data/responses.sqlite
+      - key: DATABASE_URL
+        sync: false
       - key: ADMIN_PASSWORD
         sync: false
-    disk:
-      name: study-responses
-      mountPath: /var/data
-      sizeGB: 1

@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { testDatabase } from './database-helper.js';
 import { createApp } from '../server/app.js';
 import { extractTraits, summarize } from '../server/traits.js';
 
 const password = 'test-only-long-password';
 test('study, validation, idempotency, persistence, protected admin, and summaries', async () => {
   let clock = 10000;
-  const { app, db } = createApp({ databasePath: ':memory:', password, now: () => clock });
+  const testDB = await testDatabase();
+  const { app, db } = await createApp({ database: testDB.db, password, now: () => clock, production: false });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -64,8 +63,8 @@ test('study, validation, idempotency, persistence, protected admin, and summarie
     assert.equal((await request('/session', {}, participant, { Origin: 'https://evil.example' })).status, 403);
     await request('/admin/logout', {}, admin);
     assert.equal((await request('/admin/results', undefined, admin)).status, 401);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM trials WHERE description IS NOT NULL').get().count, 3);
-  } finally { await new Promise(resolve => server.close(resolve)); db.close(); }
+    assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM trials WHERE description IS NOT NULL')).rows[0].count, 3);
+  } finally { await new Promise(resolve => server.close(resolve)); await testDB.cleanup(); }
 });
 test('traits count each response once, keep denominator, and avoid obvious negations', () => {
   assert.deepEqual(extractTraits('not black, white with short fur').map(t => t.label).sort(), ['Short', 'White']);
@@ -75,15 +74,18 @@ test('traits count each response once, keep denominator, and avoid obvious negat
   assert.deepEqual(summarize([]), []);
 });
 
-test('responses and session state survive a database reopen', () => {
-  const databasePath = path.join(mkdtempSync(path.join(tmpdir(), 'good-look-persistence-')), 'study.sqlite');
-  const first = createApp({ databasePath, password });
-  first.db.prepare('INSERT INTO participants VALUES (?, ?, ?)').run('test-participant', '["1.png","2.png","3.png"]', 10000);
-  first.db.prepare('INSERT INTO trials VALUES (?, ?, ?, ?, ?)').run('test-participant', 1, 10000, 'A brown dog', 15000);
-  first.db.close();
-  const second = createApp({ databasePath, password });
+test('responses and sessions survive a new connection pool', async () => {
+  const testDB = await testDatabase();
+  let second;
   try {
-    assert.equal(second.db.prepare('SELECT description FROM trials').get().description, 'A brown dog');
-    assert.equal(second.db.prepare('SELECT photos FROM participants').get().photos, '["1.png","2.png","3.png"]');
-  } finally { second.db.close(); }
+    await testDB.db.initialize();
+    await testDB.db.query('INSERT INTO participants VALUES ($1, $2, $3)', ['test-participant', '["1.png","2.png","3.png"]', 10000]);
+    await testDB.db.query('INSERT INTO trials VALUES ($1, $2, $3, $4, $5)', ['test-participant', 1, 10000, 'A brown dog', 15000]);
+    second = await createApp({ database: testDB.connect(), password });
+    assert.equal((await second.db.query('SELECT description FROM trials')).rows[0].description, 'A brown dog');
+    assert.deepEqual((await second.db.query('SELECT photos FROM participants')).rows[0].photos, ['1.png', '2.png', '3.png']);
+  } finally {
+    await second?.db.close();
+    await testDB.cleanup();
+  }
 });
