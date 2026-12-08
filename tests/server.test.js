@@ -48,8 +48,14 @@ test('study, validation, idempotency, persistence, protected admin, and summarie
     assert.equal(results.responses.length, 3);
     assert.equal(results.totals.completed, 1);
     assert.equal(results.summary.find(t => t.label === 'Black').percentage, 100);
+    assert.equal(results.categoryBreakdown.find(row => row.category === 'Color').responsePercentage, 100);
+    assert.equal(results.categoryBreakdown.find(row => row.category === 'Color').responseCount, 3);
+    assert.equal(results.categoryBreakdown.length, 8);
+    assert.equal(results.categoryBreakdown.find(row => row.category === 'Ears').responseCount, 3);
+    assert.equal(results.categoryBreakdown.find(row => row.category === 'Other features').responseCount, 0);
     const filtered = await request(`/admin/results?photo=${encodeURIComponent([...seen][0])}`, undefined, admin);
     assert.equal(filtered.data.responses.length, 1);
+    assert.deepEqual(filtered.data.categoryBreakdown, results.categoryBreakdown);
     const reset = await request('/session/reset', {});
     assert.equal(reset.status, 200);
     participant = reset.cookie;

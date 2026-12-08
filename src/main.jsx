@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, ArrowRight, Check, Clock3, Eye, Heart, LockKeyhole, PawPrint, Download, ChevronLeft, LogOut, ScanEye, ShieldCheck, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowUpRight, ArrowRight, Check, Clock3, Eye, Heart, LockKeyhole, PawPrint, Download, ChevronLeft, ChevronDown, LogOut, ScanEye, ShieldCheck, RefreshCw, Trash2, X } from 'lucide-react';
 import '@fontsource/dm-sans/latin-400.css';
 import '@fontsource/dm-sans/latin-500.css';
 import '@fontsource/dm-sans/latin-600.css';
@@ -8,6 +8,7 @@ import '@fontsource/manrope/latin-500.css';
 import '@fontsource/manrope/latin-600.css';
 import '@fontsource/manrope/latin-800.css';
 import './styles.css';
+import { traitCategories } from '../shared/trait-categories.js';
 
 async function api(url, body) {
   const response = await fetch(`/api${url}`, { credentials: 'same-origin', ...(body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
@@ -174,29 +175,31 @@ function Admin() {
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedResponse, setSelectedResponse] = useState(null);
   const requestId = useRef(0);
   async function refresh(photo = filter) {
     const id = ++requestId.current;
     setBusy(true); setError('');
     try { const result = await api(`/admin/results${photo ? `?photo=${encodeURIComponent(photo)}` : ''}`); if (id === requestId.current) { setData(result); setAuthenticated(true); } }
-    catch(e) { if (id === requestId.current) { if(e.status === 401) setAuthenticated(false); else setError(e.message); } }
+    catch(e) { if (id === requestId.current) { if(e.status === 401) { setAuthenticated(false); setSelectedResponse(null); } else setError(e.message); } }
     finally { if (id === requestId.current) setBusy(false); }
   }
   useEffect(() => { refresh(filter); }, [filter]);
   async function login(e) { e.preventDefault(); setBusy(true); setError(''); try { await api('/admin/login', { password }); setPassword(''); await refresh(); } catch(e) { setError(e.message); } finally { setBusy(false); } }
-  async function logout() { try { await api('/admin/logout', {}); setAuthenticated(false); setData(null); } catch(e) { setError(e.message); } }
+  async function logout() { try { await api('/admin/logout', {}); setAuthenticated(false); setData(null); setSelectedResponse(null); } catch(e) { setError(e.message); } }
   async function clearResponses() {
     setClearing(true); setClearError(''); setNotice('');
     try {
       const result = await api('/admin/responses/clear', { confirmation: 'clear-all-responses' });
       // Ignore pre-deletion requests that could otherwise restore stale results.
       requestId.current++;
-      setData(current => ({ ...current, responses: [], summary: [], filteredCount: 0, totals: { responses: 0, participants: 0, completed: 0 } }));
+      setData(current => ({ ...current, responses: [], summary: [], categoryBreakdown: (current.categoryBreakdown || []).map(row => ({ ...row, responseCount: 0, responsePercentage: 0 })), filteredCount: 0, totals: { responses: 0, participants: 0, completed: 0 } }));
       setClearOpen(false);
+      setSelectedResponse(null);
       setNotice(`Cleared ${result.deletedResponses} ${result.deletedResponses === 1 ? 'response' : 'responses'} across all dogs.`);
       await refresh();
     } catch (error) {
-      if (error.status === 401) { setClearOpen(false); setAuthenticated(false); setData(null); }
+      if (error.status === 401) { setClearOpen(false); setAuthenticated(false); setData(null); setSelectedResponse(null); }
       else setClearError(error.message);
     } finally { setClearing(false); }
   }
@@ -208,16 +211,55 @@ function Admin() {
   }
   if (!authenticated) return <main className="login-main"><div className="login-card"><span className="login-icon"><LockKeyhole size={24}/></span><div className="eyebrow">FOR THE STUDY TEAM</div><h1>A closer <span>look.</span></h1><p>Sign in to explore the details people remember.</p>{authenticated === null && !error ? <p>Checking your session…</p> : <form onSubmit={login}><label htmlFor="password">Admin password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}/><button className="button primary" disabled={busy}> {busy ? 'Signing in…' : 'Open dashboard'}<ArrowRight size={17}/></button></form>}{error && <p role="alert" className="error-message">{error}<button className="text-button" onClick={() => refresh()}>Retry connection</button></p>}<span className="login-note">Protected access · Anonymous responses</span></div></main>;
   const traits = data?.summary.filter(t => category === 'All traits' || t.category === category) || [];
-  const categories = ['All traits', 'Breed', 'Color', 'Coat length', 'Size', 'Other features'];
+  const categories = ['All traits', ...traitCategories];
   return <main className="admin-main"><div className="dashboard-heading"><div><div className="eyebrow"><span className="status-dot"/> RESEARCH DASHBOARD</div><h1>The details that <span>stay.</span></h1><p>Explore the observations behind every good look.</p></div><div className="dashboard-actions"><button className="button danger-outline small" disabled={busy || clearing || !data?.totals.responses} onClick={() => { setClearError(''); setNotice(''); setClearOpen(true); }}><Trash2 size={16}/>Clear all responses</button><button className="button secondary small" disabled={busy || !data?.responses.length} onClick={exportCSV}><Download size={16}/>Export CSV</button><button className="icon-button" aria-label="Sign out" onClick={logout}><LogOut size={18}/></button></div></div>
     {error && <p role="alert" className="error-message">{error}</p>}
     {notice && <p role="status" className="success-message">{notice}</p>}
     <div className="stat-grid"><Stat label="TOTAL DESCRIPTIONS" value={data?.totals.responses ?? '—'} note="A perspective on each photo" icon={<Eye size={20}/>}/><Stat label="PARTICIPANTS" value={data?.totals.participants ?? '—'} note="People who shared a description" icon={<Heart size={20}/>}/><Stat label="COMPLETED STUDIES" value={data?.totals.completed ?? '—'} note="All three dogs described" icon={<Check size={20}/>}/></div>
+    {data && <CategoryBreakdown breakdown={data.categoryBreakdown || []} totals={data.totals}/>}
     <div className="dashboard-toolbar"><div className="tabs"><button className={tab === 'overview' ? 'selected' : ''} onClick={() => setTab('overview')}>Trait overview</button><button className={tab === 'responses' ? 'selected' : ''} onClick={() => setTab('responses')}>All responses <span>{data?.filteredCount || 0}</span></button></div><div className="filters"><label htmlFor="photo-filter">Photo</label><select id="photo-filter" value={filter} onChange={e => setFilter(e.target.value)}>{[<option key="all" value="">All dogs</option>, ...(data?.photos || []).map(p => <option key={p.id} value={p.id}>{p.label}</option>)]}</select><button className="icon-button" onClick={() => refresh()} disabled={busy} aria-label="Refresh results"><RefreshCw size={16}/></button></div></div>
-    {tab === 'overview' ? <section className="summary-panel"><div className="panel-heading"><div><h2>What people remember</h2><p>Most-mentioned traits across {data?.filteredCount || 0} descriptions{filter ? ' of this dog' : ''}.</p></div><span className="pill">KEYWORD SUMMARY</span></div><div className="category-filters">{categories.map(c => <button key={c} onClick={() => setCategory(c)} className={category === c ? 'active' : ''}>{c}</button>)}</div>{traits.length ? <ul className="trait-list">{traits.map((trait, i) => <li key={`${trait.category}-${trait.label}`}><div className="trait-main"><span className="trait-rank">{String(i+1).padStart(2,'0')}</span><div><strong>{trait.label}</strong><span>{trait.category}</span></div></div><div className="trait-meter"><div style={{ width: `${trait.percentage}%` }}/></div><div className="trait-count"><strong>{trait.percentage}%</strong><span>{trait.count} of {data.filteredCount}</span></div></li>)}</ul> : <Empty icon={<ScanEye size={30}/>} title={data?.filteredCount ? 'No matching traits yet' : 'A fresh set of eyes starts here'} text={data?.filteredCount ? 'No keywords in this category were recognized. Read the original descriptions in All responses.' : 'Once participants describe a dog, their most-mentioned traits will appear here.'}/>}
-    <div className="summary-note"><ShieldCheck size={17}/><p>Percentages show the share of filtered descriptions mentioning each trait. A description can include several traits, so percentages may exceed 100% when added. Keyword matching groups common terms; it can miss context or synonyms. These are participant impressions, not verified traits. Review original responses before drawing conclusions.</p></div></section> : <section className="responses-panel"><div className="panel-heading"><div><h2>In their own words</h2><p>Original descriptions, exactly as participants submitted them.</p></div></div>{data?.responses.length ? <div className="response-list">{data.responses.map(r => <article className="response-row" key={`${r.participantId}-${r.round}`}><img src={data.photos.find(p => p.id === r.photoId)?.url} alt={data.photos.find(p => p.id === r.photoId)?.label}/><div><div className="response-meta"><strong>{data.photos.find(p => p.id === r.photoId)?.label}</strong><span>Participant {r.participantId.slice(0,8)} · Round {r.round}</span><time dateTime={new Date(r.submittedAt).toISOString()}>{new Date(r.submittedAt).toLocaleString()}</time></div><p>{r.description}</p></div></article>)}</div> : <Empty icon={<Eye size={30}/>} title="No descriptions yet" text="Responses will appear here as people take the study."/>}</section>}
+    {tab === 'overview' ? <section className="summary-panel"><div className="panel-heading"><div><h2>What people remember</h2><p>Most-mentioned traits across {data?.filteredCount || 0} descriptions{filter ? ' of this dog' : ''}.</p></div><span className="pill">KEYWORD SUMMARY</span></div><div className="category-filters">{categories.map(c => <button key={c} onClick={() => setCategory(c)} className={category === c ? 'active' : ''}>{c}</button>)}</div>{traits.length ? <ul className="trait-list">{traits.map((trait, i) => <li key={`${trait.category}-${trait.label}`}><div className="trait-main"><span className="trait-rank">{String(i+1).padStart(2,'0')}</span><div><strong>{trait.label}</strong><span>{trait.category}</span></div></div><div className="trait-meter"><div style={{ width: `${trait.percentage}%` }}/></div><div className="trait-count"><strong>{trait.percentage}%</strong><span>{trait.count} out of {data.filteredCount} {data.filteredCount === 1 ? 'description' : 'descriptions'}</span></div></li>)}</ul> : <Empty icon={<ScanEye size={30}/>} title={data?.filteredCount ? 'No matching traits yet' : 'A fresh set of eyes starts here'} text={data?.filteredCount ? 'No keywords in this category were recognized. Read the original descriptions in All responses.' : 'Once participants describe a dog, their most-mentioned traits will appear here.'}/>}
+    <div className="summary-note"><ShieldCheck size={17}/><p>Percentages show the share of filtered descriptions mentioning each trait. A description can include several traits, so percentages may exceed 100% when added. Keyword matching groups common terms; it can miss context or synonyms. These are participant impressions, not verified traits. Review original responses before drawing conclusions.</p></div></section> : <section className="responses-panel"><div className="panel-heading"><div><h2>In their own words</h2><p>Original descriptions, exactly as participants submitted them.</p></div></div>{data?.responses.length ? <div className="response-list">{data.responses.map(r => <article className="response-row" key={`${r.participantId}-${r.round}`}><button className="response-photo-button" aria-label={`View ${data.photos.find(p => p.id === r.photoId)?.label || 'dog'} photo and description from participant ${r.participantId.slice(0,8)}, round ${r.round}`} aria-haspopup="dialog" onClick={() => setSelectedResponse(r)}><img src={data.photos.find(p => p.id === r.photoId)?.url} alt={data.photos.find(p => p.id === r.photoId)?.label}/><span>View</span></button><div><div className="response-meta"><strong>{data.photos.find(p => p.id === r.photoId)?.label}</strong><span>Participant {r.participantId.slice(0,8)} · Round {r.round}</span><time dateTime={new Date(r.submittedAt).toISOString()}>{new Date(r.submittedAt).toLocaleString()}</time></div><p>{r.description}</p></div></article>)}</div> : <Empty icon={<Eye size={30}/>} title="No descriptions yet" text="Responses will appear here as people take the study."/>}</section>}
+    {selectedResponse && <ResponsePhotoModal response={selectedResponse} photo={data.photos.find(photo => photo.id === selectedResponse.photoId)} onClose={() => setSelectedResponse(null)}/>}
     {clearOpen && <ConfirmationModal id="clear-responses" eyebrow="PERMANENT ACTION" title="Clear all responses?" description="This permanently deletes every submitted description for all dogs, including responses from unfinished studies, regardless of your current photo filter. Participant study sessions will also reset. Export a CSV first if you need a copy. This cannot be undone." cancelLabel="Cancel" confirmLabel="Yes, clear all responses" busyLabel="Clearing…" danger onCancel={() => setClearOpen(false)} onConfirm={clearResponses} busy={clearing} error={clearError}/>}
   </main>;
+}
+function ResponsePhotoModal({ response, photo, onClose }) {
+  const dialog = useRef(null);
+  const close = useRef(null);
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    dialog.current.showModal();
+    close.current.focus();
+    return () => previousFocus?.focus();
+  }, []);
+  return <dialog ref={dialog} className="response-dialog" aria-labelledby="response-photo-title" onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header className="response-dialog-header"><div><div className="eyebrow">IN THEIR OWN WORDS</div><h2 id="response-photo-title">{photo?.label || 'Dog photo'} · Response</h2></div><button ref={close} className="icon-button" aria-label="Close photo and description" onClick={onClose}><X size={20}/></button></header>
+    <div className="response-dialog-content">
+      <div className="response-dialog-image"><img src={photo?.url} alt={`${photo?.label || 'Dog'} full photo`}/></div>
+      <section className="response-dialog-text" aria-label="Participant response"><h3>Participant description</h3><p className="response-dialog-description">{response.description}</p><div className="response-dialog-meta"><span>Participant {response.participantId.slice(0,8)}</span><span>Round {response.round} of 3</span><time dateTime={new Date(response.submittedAt).toISOString()}>{new Date(response.submittedAt).toLocaleString()}</time></div></section>
+    </div>
+  </dialog>;
+}
+function CategoryBreakdown({ breakdown, totals }) {
+  return <section className="category-summary" aria-labelledby="category-summary-title">
+    <div className="panel-heading"><div><h2 id="category-summary-title">Which characteristics do people use?</h2><p>Based on {totals.responses} submitted {totals.responses === 1 ? 'description' : 'descriptions'} across all dogs.</p></div><span className="pill">ALL DOGS</span></div>
+    {!totals.responses && <p className="category-empty">Category percentages will appear as people submit descriptions.</p>}
+    <ul className="category-breakdown-list">{breakdown.map(row => <li key={row.category} data-category={row.category}>
+      <div className="category-breakdown-label"><strong>{row.category}</strong></div>
+      <div className="category-breakdown-bar" aria-hidden="true"><div style={{ width: `${row.responsePercentage}%` }}/></div>
+      <div className="category-breakdown-value"><strong>{row.responsePercentage}%</strong><span>{row.responseCount} out of {totals.responses} {totals.responses === 1 ? 'description' : 'descriptions'}</span></div>
+    </li>)}</ul>
+    <details className="category-explanation">
+      <summary><span><ScanEye size={17}/> How are these percentages counted?</span><ChevronDown size={16} className="explanation-chevron"/></summary>
+      <div className="summary-note"><div className="category-counting-note">
+      <p><strong>Descriptions:</strong> “A black, white, and brown dog” counts as one description mentioning Color, even though it names three colors.</p>
+      <p><strong>Example:</strong> If 2 out of 10 descriptions mention a breed, Breed shows 20%. Each submitted description counts separately, including descriptions written by the same person.</p>
+      <p><strong>Several categories can apply:</strong> “A small, black Labrador” counts toward Size, Color, and Breed. This is why the category percentages can add up to more than 100%.</p>
+      <p>Percentages use all submitted descriptions as their total, including descriptions with no recognized traits. Results use keyword matching across all dogs; the filters below do not change these totals.</p>
+      </div></div>
+    </details>
+  </section>;
 }
 function Stat({label,value,note,icon}) { return <section className="stat-card"><div><span>{label}</span>{icon}</div><strong>{value}</strong><p>{note}</p></section>; }
 function Empty({icon,title,text}) { return <div className="empty-state">{icon}<h3>{title}</h3><p>{text}</p></div>; }

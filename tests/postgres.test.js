@@ -150,6 +150,7 @@ test('clearing responses requires admin confirmation and atomically clears every
     assert.deepEqual(results.data.totals, { responses: 0, participants: 0, completed: 0 });
     assert.deepEqual(results.data.responses, []);
     assert.deepEqual(results.data.summary, []);
+    assert.ok(results.data.categoryBreakdown.every(row => row.responseCount === 0 && row.responsePercentage === 0));
     assert.equal((await testDB.db.query('SELECT COUNT(*)::int AS count FROM trials')).rows[0].count, 0);
     assert.equal((await request('/session', undefined, 'participant=clear-one')).data.stage, 'welcome');
     assert.equal((await request('/admin/responses/clear', confirmation, cookie)).data.deletedResponses, 0);

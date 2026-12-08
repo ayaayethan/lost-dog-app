@@ -4,7 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import { randomBytes, randomInt, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
-import { summarize } from './traits.js';
+import { summarize, summarizeCategories } from './traits.js';
 import { createDatabase, PostgresRateLimitStore } from './database.js';
 import { StartupError, markStartupStage } from './startup-errors.js';
 
@@ -179,7 +179,7 @@ export async function createApp({
       SELECT participant_id FROM trials WHERE description IS NOT NULL GROUP BY participant_id HAVING COUNT(*) = 3
     ) completed_studies`);
     res.json({
-      responses, summary: summarize(responses), photos,
+      responses, summary: summarize(responses), categoryBreakdown: summarizeCategories(all), photos,
       totals: { responses: all.length, participants: new Set(all.map(row => row.participantId)).size, completed },
       filteredCount: responses.length,
     });

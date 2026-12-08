@@ -32,11 +32,18 @@ test('three unique timed photos, hidden descriptions, and admin results', async 
   await page.getByRole('button', { name: 'Open dashboard' }).click();
   await expect(page.getByRole('heading', { name: 'What people remember' })).toBeVisible();
   await expect(page.getByText('Black', { exact: true })).toBeVisible();
+  const categoryBreakdown = page.getByRole('region', { name: 'Which characteristics do people use?' });
+  await expect(categoryBreakdown).toBeVisible();
+  await expect(categoryBreakdown.locator('[data-category="Color"] .category-breakdown-value strong')).toHaveText('100%');
+  await page.getByRole('button', { name: 'Breed', exact: true }).click();
+  await expect(categoryBreakdown.locator('[data-category="Color"] .category-breakdown-value strong')).toHaveText('100%');
+  await page.getByRole('button', { name: 'All traits', exact: true }).click();
   await page.screenshot({ path: 'test-results/admin-desktop.png', fullPage: true });
   await page.getByRole('button', { name: /All responses/ }).click();
   await expect(page.locator('.response-row')).toHaveCount(3);
   await page.getByLabel('Photo', { exact: true }).selectOption(decodeURIComponent([...photos][0].split('/').pop()));
   await expect(page.locator('.response-row')).toHaveCount(1);
+  await expect(categoryBreakdown.locator('[data-category="Color"] .category-breakdown-value strong')).toHaveText('100%');
   await page.getByRole('button', { name: 'Clear all responses', exact: true }).click();
   const clearModal = page.getByRole('dialog', { name: 'Clear all responses?' });
   await expect(clearModal).toBeVisible();
@@ -64,6 +71,7 @@ test('three unique timed photos, hidden descriptions, and admin results', async 
   const results = await (await page.request.get('/api/admin/results')).json();
   expect(results.totals).toEqual({ responses: 0, participants: 0, completed: 0 });
   expect(results.summary).toEqual([]);
+  await expect(categoryBreakdown.locator('[data-category="Color"] .category-breakdown-value strong')).toHaveText('0%');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'A fresh set of eyes starts here' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Clear all responses', exact: true })).toBeDisabled();
@@ -192,4 +200,85 @@ test('blocked browser storage does not prevent starting the study', async ({ pag
   await page.getByRole('checkbox', { name: /Don't show again/ }).check();
   await page.getByRole('button', { name: 'Begin study', exact: true }).click();
   await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
+});
+
+
+test('category breakdown shows percentages and description counts on desktop and mobile', async ({ page }) => {
+  await page.route('**/api/admin/results**', route => route.fulfill({ json: {
+    responses: [], photos: [], filteredCount: 5,
+    summary: [
+      { category: 'Ears', label: 'Floppy ears', count: 1, percentage: 20 },
+      { category: 'Tail', label: 'Long tail', count: 1, percentage: 20 },
+      { category: 'Markings', label: 'Spotted', count: 1, percentage: 20 },
+    ],
+    totals: { participants: 3, responses: 5, completed: 1 },
+    categoryBreakdown: [
+      { category: 'Color', responseCount: 4, responsePercentage: 80 },
+      { category: 'Breed', responseCount: 3, responsePercentage: 60 },
+      { category: 'Coat length', responseCount: 2, responsePercentage: 40 },
+      { category: 'Size', responseCount: 2, responsePercentage: 40 },
+      { category: 'Other features', responseCount: 2, responsePercentage: 40 },
+      { category: 'Ears', responseCount: 1, responsePercentage: 20 },
+      { category: 'Tail', responseCount: 1, responsePercentage: 20 },
+      { category: 'Markings', responseCount: 1, responsePercentage: 20 },
+    ],
+  } }));
+  await page.goto('/admin');
+  const breakdown = page.getByRole('region', { name: 'Which characteristics do people use?' });
+  await expect(breakdown).toBeVisible();
+  await expect(breakdown.getByRole('listitem')).toHaveCount(8);
+  await expect(page.locator('.category-filters button')).toHaveText(['All traits', 'Breed', 'Color', 'Size', 'Ears', 'Tail', 'Coat length', 'Markings', 'Other features']);
+  for (const [name, label] of [['Ears', 'Floppy ears'], ['Tail', 'Long tail'], ['Markings', 'Spotted']]) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.locator('.trait-list li')).toHaveCount(1);
+    await expect(page.locator('.trait-list')).toContainText(label);
+    await expect(breakdown.locator(`[data-category="${name}"] .category-breakdown-value strong`)).toHaveText('20%');
+  }
+  const color = breakdown.locator('[data-category="Color"]');
+  await expect(color.locator('.category-breakdown-value strong')).toHaveText('80%');
+  await expect(color.locator('.category-breakdown-value span')).toHaveText('4 out of 5 descriptions');
+  await expect(color).not.toContainText('participants');
+  await expect(color).not.toContainText('of descriptions');
+  await expect(breakdown.locator('details')).not.toHaveAttribute('open');
+  await breakdown.locator('summary').click();
+  await expect(breakdown.locator('details')).toContainText('If 2 out of 10 descriptions mention a breed, Breed shows 20%.');
+  await breakdown.locator('summary').click();
+  await page.screenshot({ path: 'test-results/category-breakdown-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({ path: 'test-results/category-breakdown-mobile.png', fullPage: true });
+});
+
+
+test('response photo modal shows the matching photo and exact description with keyboard controls', async ({ page }) => {
+  const description = 'A small dog.\nBrown coat <not HTML> & a white chest.';
+  await page.route('**/api/admin/results**', route => route.fulfill({ json: {
+    responses: [{ participantId: 'review-test-person', round: 2, description, submittedAt: 1733634000000, photoId: '1.png' }],
+    summary: [], categoryBreakdown: [{ category: 'Color', responseCount: 1, responsePercentage: 100 }],
+    photos: [{ id: '1.png', label: 'Dog 01', url: '/photos/1.png' }],
+    totals: { participants: 1, responses: 1, completed: 0 }, filteredCount: 1,
+  } }));
+  await page.goto('/admin');
+  await page.getByRole('button', { name: /All responses/ }).click();
+  const thumbnail = page.getByRole('button', { name: /View Dog 01 photo and description/ });
+  await thumbnail.focus();
+  await page.keyboard.press('Enter');
+  const modal = page.getByRole('dialog', { name: 'Dog 01 · Response' });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Close photo and description' })).toBeFocused();
+  await expect(modal.getByRole('img', { name: 'Dog 01 full photo' })).toHaveAttribute('src', '/photos/1.png');
+  expect(await modal.locator('.response-dialog-description').textContent()).toBe(description);
+  await expect(modal).toContainText('Round 2 of 3');
+  await page.screenshot({ path: 'test-results/response-photo-desktop.png', fullPage: true });
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
+  await expect(thumbnail).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await thumbnail.click();
+  await expect(modal).toBeVisible();
+  expect(await modal.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+  await page.screenshot({ path: 'test-results/response-photo-mobile.png', fullPage: true });
+  await modal.getByRole('button', { name: 'Close photo and description' }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(thumbnail).toBeFocused();
 });
