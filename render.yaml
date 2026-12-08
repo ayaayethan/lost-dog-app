@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: good-look-study
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/responses.sqlite
+      - key: ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: study-responses
+      mountPath: /var/data
+      sizeGB: 1
