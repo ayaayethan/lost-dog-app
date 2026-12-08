@@ -70,7 +70,7 @@ The importer uses Node's SQLite API only to read the legacy file. All live appli
 
 ## Participant flow
 
-1. Start an anonymous session; the server randomly samples three photos without replacement.
+1. Click Start the study to open a short instructions modal. Choose Begin study when ready; only then does the server start a session and select three photos without replacement. Checking Don't show again saves a preference in this browser's localStorage and skips the modal on future starts (including after reloads). Cancel or Escape starts nothing and does not save a changed preference. If browser storage is unavailable, participation still works and the modal continues to appear.
 2. Each photo loads before its five-second timer starts. The timer pauses while the tab is hidden.
 3. The photo disappears and a free-text description field appears. The study does not suggest traits, to avoid priming responses.
 4. Next saves that description and advances. Finish saves the third description and shows a confirmation.

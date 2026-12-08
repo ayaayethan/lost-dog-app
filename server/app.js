@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { summarize } from './traits.js';
 import { createDatabase, PostgresRateLimitStore } from './database.js';
+import { StartupError, markStartupStage } from './startup-errors.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 export async function createApp({
@@ -15,15 +16,22 @@ export async function createApp({
   production = process.env.NODE_ENV === 'production',
   now = Date.now,
 } = {}) {
-  if (!password || password.length < 12) throw new Error('Set ADMIN_PASSWORD to a unique password of at least 12 characters in .env.');
+  if (!password) throw new StartupError('ADMIN_PASSWORD_MISSING');
+  if (password.length < 12) throw new StartupError('ADMIN_PASSWORD_TOO_SHORT');
   const db = database || createDatabase({ connectionString });
   try { await db.initialize(); }
-  catch (error) { if (!database) await db.close(); throw error; }
-  const photos = readdirSync(path.join(root, 'lost dog photos'))
+  catch (error) { if (!database) await db.close(); throw markStartupStage(error, 'database_schema'); }
+  let filenames;
+  try { filenames = readdirSync(path.join(root, 'lost dog photos')); }
+  catch (error) { if (!database) await db.close(); throw markStartupStage(error, 'photo_catalog'); }
+  const photos = filenames
     .filter(f => /\.(png|jpe?g|webp)$/i.test(f))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map((filename, index) => ({ id: filename, label: `Dog ${String(index + 1).padStart(2, '0')}`, url: `/photos/${encodeURIComponent(filename)}` }));
-  if (photos.length < 3) throw new Error('At least three dog photos are required.');
+  if (photos.length < 3) {
+    if (!database) await db.close();
+    throw new StartupError('PHOTO_CATALOG_TOO_SMALL');
+  }
   const app = express();
   if (production) app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:'], 'style-src': ["'self'", "'unsafe-inline'"] } } }));

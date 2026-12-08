@@ -1,9 +1,14 @@
 import { test, expect } from '@playwright/test';
+async function beginStudy(page) {
+  await page.getByRole('button', { name: 'Start the study' }).click();
+  await expect(page.getByRole('dialog', { name: 'Before you begin' })).toBeVisible();
+  await page.getByRole('button', { name: 'Begin study', exact: true }).click();
+}
 test('three unique timed photos, hidden descriptions, and admin results', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /A good look/ })).toBeVisible();
   await page.screenshot({ path: 'test-results/welcome-desktop.png', fullPage: true });
-  await page.getByRole('button', { name: 'Start the study' }).click();
+  await beginStudy(page);
   const photos = new Set();
   for (let round = 1; round <= 3; round++) {
     const image = page.getByAltText('Dog to observe for this round');
@@ -74,7 +79,7 @@ test('mobile layout fits the viewport', async ({ page }) => {
 
 test('confirm returning home resets to dog 1; cancel preserves the current round', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start the study' }).click();
+  await beginStudy(page);
   await expect(page.getByRole('textbox')).toBeVisible({ timeout: 8000 });
   await page.getByRole('textbox').fill('A brown dog');
   await page.getByRole('button', { name: 'Next dog' }).click();
@@ -98,7 +103,7 @@ test('confirm returning home resets to dog 1; cancel preserves the current round
   await expect(landing).toBeVisible();
   await page.reload();
   await expect(landing).toBeVisible();
-  await page.getByRole('button', { name: 'Start the study' }).click();
+  await beginStudy(page);
   await expect(page.locator('.round-label')).toContainText('01');
   await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
   await page.locator('a.brand').click();
@@ -107,4 +112,84 @@ test('confirm returning home resets to dog 1; cancel preserves the current round
   await expect(landing).toBeVisible();
   await page.reload();
   await expect(landing).toBeVisible();
+});
+
+async function mockNewStudy(page) {
+  const state = { stage: 'viewing', round: 1, total: 3, remaining: 5000, photo: { id: '1.png', label: 'Dog 01', url: '/photos/1.png' } };
+  const requests = { starts: 0, views: 0 };
+  await page.route('**/api/session', async route => {
+    const starting = route.request().method() === 'POST';
+    if (starting) requests.starts++;
+    await route.fulfill({ json: starting ? state : { stage: 'welcome' } });
+  });
+  await page.route('**/api/view', async route => {
+    requests.views++;
+    await route.fulfill({ json: state });
+  });
+  return requests;
+}
+
+test('instructions wait for confirmation and remain enabled when unchecked', async ({ page }) => {
+  const requests = await mockNewStudy(page);
+  await page.goto('/');
+  const start = page.getByRole('button', { name: 'Start the study' });
+  const modal = page.getByRole('dialog', { name: 'Before you begin' });
+  await start.click();
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole('listitem')).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: /Don't show again/ })).not.toBeChecked();
+  await expect(page.getByAltText('Dog to observe for this round')).toHaveCount(0);
+  expect(requests).toEqual({ starts: 0, views: 0 });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(start).toBeFocused();
+  expect(requests.starts).toBe(0);
+  await start.click();
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
+  expect(requests.starts).toBe(0);
+  await start.click();
+  await page.getByRole('button', { name: 'Begin study', exact: true }).click();
+  await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
+  expect(requests.starts).toBe(1);
+  await page.reload();
+  await start.click();
+  await expect(modal).toBeVisible();
+  expect(requests.starts).toBe(1);
+});
+
+test('dont show again persists after reload, but cancelling does not save it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requests = await mockNewStudy(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start the study' }).click();
+  await page.getByRole('checkbox', { name: /Don't show again/ }).check();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Start the study' }).click();
+  const modal = page.getByRole('dialog', { name: 'Before you begin' });
+  await expect(modal).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Don't show again/ })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: /Don't show again/ }).check();
+  await page.screenshot({ path: 'test-results/instructions-mobile.png', fullPage: true });
+  expect(await modal.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+  await page.getByRole('button', { name: 'Begin study', exact: true }).click();
+  await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Start the study' }).click();
+  await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
+  await expect(modal).toHaveCount(0);
+  expect(requests.starts).toBe(2);
+});
+
+test('blocked browser storage does not prevent starting the study', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage blocked', 'SecurityError'); } });
+  });
+  await mockNewStudy(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start the study' }).click();
+  await expect(page.getByRole('dialog', { name: 'Before you begin' })).toBeVisible();
+  await page.getByRole('checkbox', { name: /Don't show again/ }).check();
+  await page.getByRole('button', { name: 'Begin study', exact: true }).click();
+  await expect(page.getByAltText('Dog to observe for this round')).toBeVisible();
 });

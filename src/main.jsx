@@ -58,6 +58,31 @@ function ConfirmationModal({ id, eyebrow, title, description, onCancel, onConfir
 function ExitStudyModal(props) {
   return <ConfirmationModal {...props} id="exit" eyebrow="LEAVE THE STUDY" title="Start fresh next time?" description="Going back to the landing page will reset your study. When you start again, you'll begin at dog 1 with a new set of three photos. Any text you haven't submitted will be lost. Responses you've already submitted will stay saved for the study team." cancelLabel="Keep studying" confirmLabel="Reset and go back" busyLabel="Resetting…"/>;
 }
+const instructionsPreferenceKey = 'good-look:hide-study-instructions:v1';
+function StudyInstructionsModal({ onCancel, onBegin }) {
+  const dialog = useRef(null);
+  const cancel = useRef(null);
+  const [dontShowAgain, setDontShowAgain] = useState(false);
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    dialog.current.showModal();
+    cancel.current.focus();
+    return () => previousFocus?.focus();
+  }, []);
+  return <dialog ref={dialog} className="exit-dialog instructions-dialog" aria-labelledby="instructions-title" aria-describedby="instructions-description" onCancel={event => { event.preventDefault(); onCancel(); }}>
+    <div className="eyebrow">A QUICK GUIDE</div>
+    <h2 id="instructions-title">Before you begin</h2>
+    <p id="instructions-description">You'll see three different dogs, one at a time. The study takes about two minutes. Here's what to expect:</p>
+    <ol className="instructions-steps">
+      <li><strong>Look for five seconds.</strong><p>Each photo appears briefly, then disappears automatically. Wait until you're ready before starting.</p></li>
+      <li><strong>Describe what you remember.</strong><p>Once the photo is hidden, a text box appears. Describe the dog in your own words to the best of your ability. There are no right or wrong answers.</p></li>
+      <li><strong>Continue until you've seen three dogs.</strong><p>Click Next dog to save each description and move on. Click Finish study after the third dog to save your final response.</p></li>
+    </ol>
+    <p className="instructions-note">Your descriptions are saved anonymously for the study team. Please don't include personal information.</p>
+    <label className="instructions-preference"><input type="checkbox" checked={dontShowAgain} onChange={event => setDontShowAgain(event.target.checked)}/><span>Don't show again<span className="preference-detail">Remember this choice in this browser.</span></span></label>
+    <div className="exit-dialog-actions"><button ref={cancel} className="button secondary" onClick={onCancel}>Cancel</button><button className="button primary" onClick={() => onBegin(dontShowAgain)}>Begin study <ArrowRight size={16}/></button></div>
+  </dialog>;
+}
 function Study({ initialLanding = false, onExit, onStageChange }) {
   const [state, setState] = useState(initialLanding ? { stage: 'welcome' } : null);
   const [description, setDescription] = useState('');
@@ -65,6 +90,7 @@ function Study({ initialLanding = false, onExit, onStageChange }) {
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [seconds, setSeconds] = useState(5);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
   useEffect(() => { if (state) onStageChange(state.stage === 'viewing' || state.stage === 'describing'); }, [state?.stage, onStageChange]);
   const timer = useRef(null);
   const mounted = useRef(true);
@@ -74,6 +100,21 @@ function Study({ initialLanding = false, onExit, onStageChange }) {
     return () => { mounted.current = false; clearInterval(timer.current); };
   }, []);
   useEffect(() => { setLoaded(false); setSeconds(5); clearInterval(timer.current); }, [state?.round, state?.stage === 'complete']);
+  function requestStart() {
+    let skipInstructions = false;
+    try { skipInstructions = localStorage.getItem(instructionsPreferenceKey) === 'true'; }
+    catch { /* The study also works if browser storage is unavailable. */ }
+    if (skipInstructions) start();
+    else setInstructionsOpen(true);
+  }
+  function beginAfterInstructions(dontShowAgain) {
+    if (dontShowAgain) {
+      try { localStorage.setItem(instructionsPreferenceKey, 'true'); }
+      catch { /* A blocked preference must not prevent participation. */ }
+    }
+    setInstructionsOpen(false);
+    start();
+  }
   async function start() { setBusy(true); setError(''); try { setState(await api('/session', {})); } catch(e) { setError(e.message); } finally { setBusy(false); } }
   async function photoLoaded() {
     if (loaded || timer.current) return;
@@ -103,10 +144,10 @@ function Study({ initialLanding = false, onExit, onStageChange }) {
   const complete = state.stage === 'complete';
   return <main className={`study-main ${welcome ? 'welcome' : 'active-study'}`}>
     {welcome ? <>
-      <section className="intro"><div className="eyebrow"><span className="status-dot"/> THE DOG RECALL STUDY</div><h1>A good look.<br/>A lasting <span>impression.</span></h1><p className="intro-copy">When a dog goes missing, the details we remember matter. Help us understand what catches your eye—and what stays with you.</p><div className="intro-actions"><button className="button primary" onClick={start} disabled={busy}>{busy ? 'Getting ready…' : 'Start the study'}<ArrowRight size={18}/></button><span className="duration"><Clock3 size={16}/> About 2 minutes</span></div><div className="privacy-note"><ShieldCheck size={15}/> Anonymous participation. No personal details needed.<br/><span>Your descriptions are saved for the study team to review.</span></div></section>
+      <section className="intro"><div className="eyebrow"><span className="status-dot"/> THE DOG RECALL STUDY</div><h1>A good look.<br/>A lasting <span>impression.</span></h1><p className="intro-copy">When a dog goes missing, the details we remember matter. Help us understand what catches your eye—and what stays with you.</p><div className="intro-actions"><button className="button primary" onClick={requestStart} disabled={busy}>{busy ? 'Getting ready…' : 'Start the study'}<ArrowRight size={18}/></button><span className="duration"><Clock3 size={16}/> About 2 minutes</span></div><div className="privacy-note"><ShieldCheck size={15}/> Anonymous participation. No personal details needed.<br/><span>Your descriptions are saved for the study team to review.</span></div></section>
       <section className="hero-art" aria-label="A simple illustration of a dog, with the note Every detail tells a story"><div className="art-grid"/><div className="art-corner top-left"/><div className="art-corner bottom-right"/><div className="art-tag"><span className="status-dot"/> A FAMILIAR FACE. A FRESH PERSPECTIVE.</div><DogIllustration/><div className="art-note">Every detail<br/><span>tells a story.</span><svg viewBox="0 0 80 55" aria-hidden="true"><path d="M3 5 Q60 0 60 40 M48 31 L61 43 L72 29"/></svg></div><div className="art-caption"><span>SUBJECT NO. 001</span><span><Eye size={14}/> Look a little closer</span></div></section>
       <section className="how-it-works"><div className="how-heading"><span className="eyebrow">SMALL STUDY. MEANINGFUL DETAILS.</span><h2>Three dogs. Your perspective.</h2></div><div className="steps"><Step number="01" icon={<Eye/>} title="Take a good look" text="A random dog photo appears for 5 seconds. Take in what you can."/><Step number="02" icon={<ScanEye/>} title="Tell us what you remember" text="The photo disappears. Describe the dog in your own words."/><Step number="03" icon={<Heart/>} title="Do it two more times" text="Meet three different dogs, then you're all done. Every detail helps."/></div></section>
-    </> : complete ? <section className="completion"><div className="success-icon"><Check size={34}/></div><div className="eyebrow">THREE DOGS. ONE HELPFUL PERSPECTIVE.</div><h1>That's a <span>good look.</span></h1><p>Thank you for sharing what you remembered.<br/>All three descriptions have been saved for the study team.</p><div className="completion-checks">{[1,2,3].map(i => <span key={i}><Check size={15}/> Dog {i}</span>)}</div><button className="button secondary" onClick={start} disabled={busy}>Take the study again <RefreshCw size={16}/></button></section> : <>
+    </> : complete ? <section className="completion"><div className="success-icon"><Check size={34}/></div><div className="eyebrow">THREE DOGS. ONE HELPFUL PERSPECTIVE.</div><h1>That's a <span>good look.</span></h1><p>Thank you for sharing what you remembered.<br/>All three descriptions have been saved for the study team.</p><div className="completion-checks">{[1,2,3].map(i => <span key={i}><Check size={15}/> Dog {i}</span>)}</div><button className="button secondary" onClick={requestStart} disabled={busy}>Take the study again <RefreshCw size={16}/></button></section> : <>
       <button className="text-button study-exit" onClick={onExit} disabled={busy}><ChevronLeft size={15}/> Back to landing page</button>
       <div className="study-topline"><span className="eyebrow">YOUR PERSPECTIVE MATTERS</span><span className="round-label">DOG <b>{String(state.round).padStart(2,'0')}</b> / 03</span></div><div className="progress-track">{[1,2,3].map(i => <div key={i} className={i <= state.round ? 'filled' : ''}/>)}</div>
       <section className="trial-heading"><h1>{state.stage === 'viewing' ? <>Take a <span>good look.</span></> : <>What do you <span>remember?</span></>}</h1><p>{state.stage === 'viewing' ? 'You have five seconds. Let the details sink in.' : 'The photo is hidden. Describe the dog you just saw in your own words.'}</p></section>
@@ -114,6 +155,7 @@ function Study({ initialLanding = false, onExit, onStageChange }) {
       <p className="study-footnote">{state.stage === 'viewing' ? 'The photo will disappear automatically. The timer pauses when you leave this tab.' : 'Your response is saved when you continue.'}</p>
     </>}
     {error && <div className="error-message" role="alert">{error}{state.stage === 'viewing' && !loaded && <button className="text-button" onClick={photoLoaded}>Retry timer</button>}</div>}
+    {instructionsOpen && <StudyInstructionsModal onCancel={() => setInstructionsOpen(false)} onBegin={beginAfterInstructions}/>}
   </main>;
 }
 function Step({number, icon, title, text}) { return <article className="step"><div className="step-top"><span>{number}</span>{icon}</div><h3>{title}</h3><p>{text}</p></article>; }

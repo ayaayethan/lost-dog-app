@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { StartupError, markStartupStage } from './startup-errors.js';
 
 export const schemaSQL = `
   CREATE TABLE IF NOT EXISTS participants (
@@ -21,7 +22,13 @@ export const schemaSQL = `
 `;
 
 export function createDatabase({ connectionString = process.env.DATABASE_URL, pool } = {}) {
-  if (!pool && !connectionString) throw new Error('Set DATABASE_URL to a PostgreSQL connection URL in .env. See README.md for local Docker and hosted database setup.');
+  if (!pool) {
+    if (!connectionString || !connectionString.trim()) throw new StartupError('DATABASE_URL_MISSING');
+    try {
+      const url = new URL(connectionString);
+      if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.pathname || url.pathname === '/') throw new Error();
+    } catch { throw new StartupError('DATABASE_URL_INVALID'); }
+  }
   const databasePool = pool || new pg.Pool({
     connectionString,
     max: 5,
@@ -34,7 +41,9 @@ export function createDatabase({ connectionString = process.env.DATABASE_URL, po
     pool: databasePool,
     query: (sql, values) => databasePool.query(sql, values),
     async transaction(callback) {
-      const client = await databasePool.connect();
+      let client;
+      try { client = await databasePool.connect(); }
+      catch (error) { throw markStartupStage(error, 'database_connection'); }
       try {
         await client.query('BEGIN');
         const result = await callback(client);
@@ -51,7 +60,7 @@ export function createDatabase({ connectionString = process.env.DATABASE_URL, po
           // Serialize first-time setup across cold starts and processes.
           await client.query("SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':good-look-schema-v1'))");
           await client.query(schemaSQL);
-        }).catch(error => { ready = undefined; throw error; });
+        }).catch(error => { ready = undefined; throw markStartupStage(error, 'database_schema'); });
       }
       return ready;
     },
